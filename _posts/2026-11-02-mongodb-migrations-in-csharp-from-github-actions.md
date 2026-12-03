@@ -1,22 +1,15 @@
 ---
 layout: post
-title: MongoDB Migrations in C# from GitHub Actions
+title: Running MongoDB Migrations from GitHub Actions
 categories:
-tags: [MongoDB, .NET, AWS, GitHub Actions, Migrations]
+tags: [MongoDB, AWS, GitHub Actions, Migrations]
 description: How we run MongoDB migrations as a one-off Fargate task from GitHub Actions, before any new code is deployed, and keep a record of every operation they ran
 comments: true
 ---
 
-A couple of months ago I wrote about [the MongoDB decimal change that quietly broke our migration](https://kevsoft.net/2026/09/14/the-mongodb-decimal-change-that-quietly-broke-our-migration.html). The short version: a driver upgrade left us with money stored as strings in some documents and as `Decimal128` in others, and the migration we wrote to tidy it up fell over on the very first string.
+In [the last post](https://kevsoft.net/2026/10/26/mongodb-migrations-in-csharp.html), I wrote some MongoDB migrations in C# and showed how I keep a record of what they do. That's a good start, but it leaves a rather important question: where do we run them?
 
-What I didn't dwell on at the time was *where* that migration ran, and how little it told us. It ran as a background job inside our API. When it failed, it failed politely. It logged an error, got retried, failed again on the same document, and made no progress whatsoever. Meanwhile, the deploy that shipped it had sailed through with a lovely green tick, and nothing anywhere said how many orders it had actually changed. (None. It had changed none.)
-
-That's been nagging at me ever since, because it isn't really a decimal problem. It's a "where do migrations live" problem, and running them inside the app gives you four of them:
-
-- The new code is already taking requests before its data changes are in place.
-- When a migration fails, nothing anyone is watching goes red.
-- Every instance of the app has a go at running it.
-- Nothing records what it actually did.
+Our old migrations ran as background jobs inside the API. When one failed, it logged an error, got retried, and failed again. Meanwhile, the deploy that shipped it had sailed through with a lovely green tick. The new code could be taking requests before its data changes were in place, and every instance had a go at running the migration.
 
 What I actually want is easy to say: **run the migrations once per deploy, before any of the new code runs, fail the build if they fail, and keep a record of exactly what they did.** Something like this:
 
@@ -24,93 +17,11 @@ What I actually want is easy to say: **run the migrations once per deploy, befor
 build → test → push image → migrate → deploy
 ```
 
-If `migrate` goes red, nothing after it happens, and the old code carries on quite happily against the old data.
+If `migrate` fails, the new code doesn't deploy. The old code is still running, so the migration must be compatible with it, even if a later deployment or rollback goes wrong.
 
-Let's build that with GitHub Actions, an app running on AWS Fargate, and a database on MongoDB Atlas.
+We'll use [Kevsoft.MigrateMongo](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool), the tool I wrote and introduced last time. This post picks up with a migrations project already in place, an app running on AWS Fargate, and a database on MongoDB Atlas.
 
-## Meet Kevsoft.MigrateMongo
-
-Full disclosure: the migration tool in this post is one I wrote. I wanted migrations that are:
-
-- written in C# with the normal MongoDB driver;
-- run in a transaction when the cluster supports it;
-- guarded by a lock, so two runs can't trip over each other;
-- checksummed, so nobody quietly edits one that's already been applied;
-- able to tell you exactly what they did.
-
-It's called [Kevsoft.MigrateMongo](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool), and the [usage guide](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/blob/main/USAGE.md) covers everything I'm about to skim over.
-
-Migrations live in a small console project that you own. Here's the second migration from the decimal post, the one that fills in each order line's `LineTotal`:
-
-```csharp
-[Migration("20261022090000", "backfill-line-totals")]
-public sealed class BackfillLineTotals : IMigration
-{
-    public async Task UpAsync(MigrationContext context, CancellationToken cancellationToken)
-    {
-        var orders = context.Track(context.Database.GetCollection<BsonDocument>("orders"), "backfilled");
-
-        await orders.UpdateManyAsync(
-            Builders<BsonDocument>.Filter.Exists("Lines.LineTotal", false),
-            LineTotalFromPriceAndQuantity, // the $map pipeline from the decimal post
-            cancellationToken: cancellationToken);
-
-        var empty = await orders.Collection.CountDocumentsAsync(
-            context.Session, Builders<BsonDocument>.Filter.Size("Lines", 0), cancellationToken: cancellationToken);
-        context.Results.Set("emptyOrders", empty);
-        if (empty > 0)
-        {
-            context.Results.Note($"{empty} orders have no lines.", NoteLevel.Warning);
-        }
-    }
-
-    // DownAsync unsets LineTotal again
-}
-```
-
-`context.Track` wraps the collection. The update runs exactly as it normally would, inside the migration's transaction with the session passed for you, but it also gets written down:
-
-- what kind of operation it was;
-- its filter and update;
-- how many documents it matched and modified;
-- how long it took.
-
-The `"backfilled"` label adds those counts to the migration's results. `context.Results` holds anything else worth keeping, like a count or a warning.
-
-A `migrate-mongo.yaml` points the project at a database:
-
-```yaml
-project: src/MyApp.Migrations
-mongodb:
-  url: ${MONGODB_URL}
-  databaseName: shop
-```
-
-And running it looks like this:
-
-```text
-$ dotnet migrate-mongo up
-Built src/MyApp.Migrations/MyApp.Migrations.csproj (3.3s)
-Runner: Kevsoft.MigrateMongo 1.0.0 · MongoDB.Driver 3.13.0 · .NET 10.0.14 · protocol 1
-Acquired lock (run 05d63952bd8541e29d4890bdca002726).
-▶ 20261022090000 backfill-line-totals
-  warning: 3 orders have no lines.
-✔ 20261022090000 backfill-line-totals   (0.21s, transaction)
-    backfilled   matched 12480 · modified 12477 · upserted 0
-    emptyOrders  3
-    1 operation(s) recorded – migrate-mongo show 20261022090000
-Applied 1 migration(s) in batch 1.
-```
-
-Look at those counts. They aren't a log line somebody remembered to write. They're what MongoDB reported back, and they've already caught something: 12,480 orders matched, but only 12,477 were modified. The missing three are the empty orders. Mapping over an empty array changes nothing, so MongoDB doesn't count them as modified. It's a harmless difference this time, but it's exactly the kind of detail you'd never see if all you had was "migration complete". Hang on to that output, because we'll see it again in a GitHub Actions log, and once more after that.
-
-Behind the scenes the tool keeps three collections:
-
-- `_migrations`, with one document per migration, including its results and operations;
-- `_migrations.history`, an append-only log;
-- `_migrations.lock`, which only exists while a run is in progress. It's what stops two deploys applying the same migration twice.
-
-Two more things matter for the rest of this post. First, **bundles**. `migrate-mongo bundle -r linux-x64` publishes your migrations project as a single self-contained executable, so the machine that runs it doesn't need .NET at all. Ours comes out at about 80 MB. Second, **exit codes**, because the pipeline leans on them:
+A **bundle** is the bit that lets us take the project with us: `dotnet migrate-mongo bundle -r linux-x64` publishes a self-contained executable, so the machine running it doesn't need .NET installed. The pipeline also relies on the tool's exit codes:
 
 | Exit code | Meaning |
 |---|---|
@@ -426,9 +337,9 @@ It starts by reading the migrations stack's outputs, so the workflow only has to
 
 All it needs is the AWS CLI and `jq`, and GitHub's Ubuntu runners come with both.
 
-There's one thing it deliberately *doesn't* do, and that's give up and stop the task. Stopping a task halfway through a migration that isn't in a transaction is exactly how you get one stuck as `applying`. If something really does hang, the job's `timeout-minutes` ends the job, the task carries on, and the lock is released when it finishes.
+There's one thing it deliberately *doesn't* do, and that's give up and stop the task. Stopping a task halfway through a migration that isn't in a transaction is exactly how you get one stuck as `applying`. If the job hits its `timeout-minutes`, the task carries on and the lock is released if it finishes. The failed job won't deploy the app, but its GitHub concurrency slot is no longer occupied. Before retrying or starting another deploy, check the task in ECS and investigate anything that's still running; don't assume the timeout stopped it.
 
-And here's the payoff: the same output we saw on my machine, counts and all, now in the Actions log and running against production:
+And here's the payoff: the same kind of output we saw on my machine, counts and all, now in the Actions log and running against production:
 
 ```text
 Run ./scripts/run-migrations.sh MyApp-Migrations-production
@@ -451,53 +362,9 @@ Migrations task is STOPPED
 
 As for timings, getting from `run-task` to that first line takes around 40 seconds, while Fargate finds some capacity and pulls the image. Another 5 or so go on looking up the cluster and signing in with the task's role, and then the migrations themselves. All in, the migrate step adds a minute or two to a deploy. The very first deploy takes a little longer, because CloudFormation has to create the stack (about 40 seconds for ours).
 
-## The best bit: every operation, written down
+## Looking back at what ran
 
-Logs are great while you're watching. But CI logs get tidied away (GitHub keeps them for 90 days by default), CloudWatch's get tidied away too, and the questions I actually get asked about a migration tend to come months later. *What exactly did that change in production? How many orders did it touch? What did that index look like before we dropped it?*
-
-This is my favourite part of the tool. Everything a migration records is stored with it, on its document in `_migrations` and on its history entry, so the database itself remembers. `show` puts the lot on one screen:
-
-```text
-$ migrate-mongo show 20261022
-Runner: Kevsoft.MigrateMongo 1.0.0 · MongoDB.Driver 3.13.0 · .NET 10.0.14 · protocol 1
-20261022090000 backfill-line-totals
-  State     applied (batch 2, up, transaction)
-  Applied   2026-11-02 09:14:44 by app@ip-10-0-3-17 (2.38s)
-  Checksum  sha256:0c42cc28e360b5df3578c229212681dbf10437d22188167b6214023c32797a79
-  Source    csharp MyApp.Migrations.Migrations.BackfillLineTotals
-  Versions  tool migrate-mongo/1.0.0 (linux-x64; aot), library 1.0.0, driver 3.13.0
-  Run       8e2f5a17c04d4b9a9f6e2d3c1b0a7f58
-
-Results
-  backfilled   { matched: 41207, modified: 41204, upserted: 0 }
-  emptyOrders  3
-
-Notes
-  09:14:43  warning  3 orders have no lines.
-
-Operations
-  1. updateMany orders [backfilled]  matched 41207 · modified 41204 · upserted 0  (2.21s)
-       filter: { Lines.LineTotal: { $exists: false } }
-       update: [{ $set: { Lines: { $map: { input: "$Lines", as: "line", in: { $mergeObjects: ["$$line", { LineTotal: { $multiply: ["$$line.UnitPrice", "$$line.Quantity"] } }] } } } } }]
-
-History
- At                   ID              Name                  Event    Batch  Run       Host          Error  Results
- 2026-11-02 09:14:44  20261022090000  backfill-line-totals  applied  2      8e2f5a17  ip-10-0-3-17         backfilled: matched 41207 · modified 41204 · upserted 0, em…
-```
-
-There's a lot packed into that, so let me pick out what makes it so useful:
-
-- **The counts are MongoDB's, not yours.** They come straight from the server's result, so a migration that quietly modified nothing can't hide behind a cheerful log line. `modified 0` would be sitting right there, just like the three empty orders are here.
-- **You get the statement that actually ran.** The exact filter and update, which is the first thing you reach for when the numbers look odd. If your filters contain data you'd rather not keep, `results.captureStatements: false` turns statements off and keeps only the kinds, counts and timings.
-- **Dropping an index records it first.** A tracked `DropIndexAsync` saves the index's full definition before dropping it, so a migration (or a rollback) that removes an index leaves you the recipe to put it back.
-- **Failures keep what they recorded.** A migration that fails keeps everything it recorded up to that point. If its transaction was aborted, the results are marked `resultsCommitted: false` and the log says `(transaction aborted – changes not persisted)`, so you can tell what it *tried* from what actually *stuck*.
-- **It's all just documents.** Results are stored as native BSON, so you can query them like anything else. Every migration that has ever touched the orders collection is one query away:
-
-  ```js
-  db["_migrations"].find({ "operations.collection": "orders" }, { name: 1, results: 1 })
-  ```
-
-And because `show` is just another command, you can run it right where the database is, with the very same task. No bastion needed to look, either:
+As we saw in [the first post](https://kevsoft.net/2026/10/26/mongodb-migrations-in-csharp.html), `show` reads the results and operations stored in MongoDB. Because it is just another command, you can run it right where the database is, with the very same task. No bastion needed to look, either:
 
 ```bash
 aws ecs run-task --cluster "$cluster" --task-definition "$task_definition" --launch-type FARGATE \
@@ -562,7 +429,7 @@ jobs:
 ```
 {% endraw %}
 
-The `test` job runs the migrations against a throwaway `mongodb-atlas-local` service container. It's a single-node replica set, so transactions work just like they do in Atlas. Applying everything, rolling it back and applying it again catches a migration that doesn't undo cleanly long before anyone merges it.
+The `test` job runs the migrations against a throwaway `mongodb-atlas-local` service container. It's a single-node replica set, so transactions work just like they do in Atlas. Applying everything, rolling it back and applying it again catches commands that fail long before anyone merges them. That's a smoke test, though: seed representative documents and assert the resulting data separately to check that a backfill and its rollback actually do the right thing. If a migration can't safely be rolled back, its test needs a different approach rather than pretending `down` is safe.
 
 The image has a built-in health check, and the runner won't start your steps until the service reports healthy. You'll see a "Waiting for all services to be ready" group at the top of the job. The check only runs every 30 seconds, though. Anything in `options` is passed to `docker create`, so `--health-interval 5s` speeds it up without replacing it.
 
@@ -578,11 +445,10 @@ Pull requests only get `build` and `test`, so nothing in a PR ever touches a rea
 
 Running migrations first changes how you write them, so here are a few rules we stick to:
 
-- **Track what you touch.** Wrap collections with `context.Track` and record anything worth knowing later in `context.Results`. Future you will be grateful.
 - **Expand, then contract.** The old code is still serving traffic while the migration runs, and if the deploy rolls back, it's the old code again afterwards. Every migration has to work with the code that's running *now*. Removing things waits for a later release.
 - **Keep them quick and idempotent.** A transactional migration can be retried, and the job has a time limit. A long, throttled backfill doesn't belong in a deploy gate.
-- **Never edit one that's been applied.** The checksum will catch you, so write a new one instead.
-- **Allow out-of-order migrations** (`allowOutOfOrder: true`) if pull requests merge in any order. A migration's id is the time it was created, not the time it was merged.
+
+The [first post](https://kevsoft.net/2026/10/26/mongodb-migrations-in-csharp.html) has a few more tips on tracking changes and keeping applied migrations intact.
 
 ## Wrapping up
 

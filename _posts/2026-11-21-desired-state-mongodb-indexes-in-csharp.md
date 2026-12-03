@@ -7,7 +7,7 @@ description: Why I'd rather declare the indexes a MongoDB collection should have
 comments: true
 ---
 
-In my last post, [MongoDB Migrations in C# from GitHub Actions](https://kevsoft.net/2026/11/02/mongodb-migrations-in-csharp-from-github-actions.html), we got migrations running once per deploy, before any new code, with a record of everything they did. There was one thing I quietly skipped over, though: indexes.
+In my last post, [Running MongoDB Migrations from GitHub Actions](https://kevsoft.net/2026/11/02/mongodb-migrations-in-csharp-from-github-actions.html), we got migrations running once per deploy, before any new code, with a record of everything they did. There was one thing I quietly skipped over, though: indexes.
 
 If you've ever looked after MongoDB indexes with migrations, you'll know how this story goes. It starts innocently enough, and a couple of years later your migrations folder looks something like this:
 
