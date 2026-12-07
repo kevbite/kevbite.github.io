@@ -308,17 +308,37 @@ When I first started using these tools, I'd plan a feature out with Opus, then h
 
 ### I don't bother with the slash commands any more
 
-When I started, I was constantly reaching for slash commands to manage the conversation:
+When I started, I was constantly reaching for slash commands to manage the conversation. The two I used most were the context ones:
 
 | Command | What it does | Why I don't bother now |
 |---|---|---|
 | `/compact` | Summarises the conversation to free up context | The tooling compacts on its own when it needs to, and my sessions rarely get that big |
 | `/clear` | Wipes the conversation and starts fresh | Each piece of work gets its own nested session, so there's nothing to clear |
-| `/context` | Shows what's using up the context window | With nested sessions and sub agents, the context stays small |
-| `/model` | Switches model mid-session | I just use Opus for everything |
-| `/init` | Generates a `CLAUDE.md` for the project | We already keep `AGENTS.md` up to date, and Claude's memory picks up the rest |
 
 Nested sessions and sub agents keep each task very focused, so the context window never gets that big in the first place.
+
+### I just ask for what I want
+
+The bigger change is that I've stopped thinking in commands at all. Most of what they do, Claude can do itself if you just ask in plain English. Funnily enough, the tooling has gone the same way. Type `/agents` in Claude Code these days and all it does is [remind you to ask Claude](https://code.claude.com/docs/en/sub-agents) to create or manage your sub agents for you!
+
+My day usually looks like this. I've got one parent session that I plan with. We chat through the feature, poke holes in it, and break it down into chunks. Then, rather than juggling a load of terminals and commands, I just tell the parent what to do next:
+
+> "Let's do the API bit we've planned in a nested session. Once it's done, spin up another sub agent to review the diff against our `AGENTS.md`, then come back and tell me what it found."
+
+The parent hands the work off, keeps its own context nice and clean, and reports back with a summary. While that's ticking along, I can carry on planning the next chunk with it. It feels a lot less like operating a tool and a lot more like working with a colleague who's managing a small team for me.
+
+Here's roughly how the commands I used to type map to what I say now:
+
+| Instead of… | I just say something like… |
+|---|---|
+| `/agents` | "Create a sub agent that reviews our endpoints for missing auth tests" or "Run that bit in a nested session" |
+| `/plan` | "Let's plan this out before you touch any code" |
+| `/context` | "Hand the research off to a sub agent and just give me the summary" (so the context never fills up in the first place) |
+| `/memory` / `/init` | "Add that to `AGENTS.md` so we don't have this conversation again" |
+| `/code-review` | "Get a fresh sub agent to review this diff before I look at it" |
+| `/model` | Nothing. I just use Opus for everything |
+
+None of this is magic. Skills and custom commands have been [merged together](https://code.claude.com/docs/en/skills), and Claude can pick them up on its own when your request matches their description. Sub agents work the same way; Claude decides when to delegate based on what you've asked for. So the commands are still there if you want them, they've just become a shortcut rather than the only way in.
 
 ### I don't load the popular skills any more
 
