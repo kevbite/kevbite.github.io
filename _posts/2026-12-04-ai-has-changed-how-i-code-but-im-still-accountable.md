@@ -319,17 +319,17 @@ Nested sessions and sub agents keep each task very focused, so the context windo
 
 ### I just ask for what I want
 
-The bigger change is that I've stopped thinking in commands at all. Most of what they do, Claude can do itself if you just ask in plain English. Funnily enough, the tooling has gone the same way. Type `/agents` in Claude Code these days and all it does is [remind you to ask Claude](https://code.claude.com/docs/en/sub-agents) to create or manage your sub agents for you!
+The bigger change is that I've pretty much stopped thinking in commands at all. Most of what they do, Claude will happily do for you if you just ask. Funnily enough, Claude Code has gone the same way. Type `/agents` these days and all it does is [remind you to ask Claude](https://code.claude.com/docs/en/sub-agents) to create or manage your sub agents for you!
 
-My day usually looks like this. I've got one parent session that I plan with. We chat through the feature, poke holes in it, and break it down into chunks. Then, rather than juggling a load of terminals and commands, I just tell the parent what to do next:
+Remember that main session I keep for each epic? That's where all of this happens. Once we've planned a chunk of work, I don't go juggling terminals or remembering commands. I just tell it what I want next:
 
 > "Let's do the API bit we've planned in a nested session. Once it's done, spin up another sub agent to review the diff against our `AGENTS.md`, then come back and tell me what it found."
 
-The parent hands the work off, keeps its own context nice and clean, and reports back with a summary. While that's ticking along, I can carry on planning the next chunk with it. It feels a lot less like operating a tool and a lot more like working with a colleague who's managing a small team for me.
+It hands the work off, keeps its own context nice and clean, and comes back with a summary. While that's ticking along, I carry on planning the next chunk with it. It's a bit like having a team lead sat next to me, managing a few engineers on my behalf.
 
 Here's roughly how the commands I used to type map to what I say now:
 
-| Instead of… | I just say something like… |
+| Instead of... | I just say something like... |
 |---|---|
 | `/agents` | "Create a sub agent that reviews our endpoints for missing auth tests" or "Run that bit in a nested session" |
 | `/plan` | "Let's plan this out before you touch any code" |
@@ -338,7 +338,7 @@ Here's roughly how the commands I used to type map to what I say now:
 | `/code-review` | "Get a fresh sub agent to review this diff before I look at it" |
 | `/model` | Nothing. I just use Opus for everything |
 
-None of this is magic. Skills and custom commands have been [merged together](https://code.claude.com/docs/en/skills), and Claude can pick them up on its own when your request matches their description. Sub agents work the same way; Claude decides when to delegate based on what you've asked for. So the commands are still there if you want them, they've just become a shortcut rather than the only way in.
+Under the hood, it's all the same bits. Custom commands have been [merged into skills](https://code.claude.com/docs/en/skills), and Claude will load a skill on its own when what you've asked for matches its description. Sub agents are the same. Claude decides when to hand work off based on what you've asked for. So the commands are all still there if you want them, I just don't need to remember them any more.
 
 ### I don't load the popular skills any more
 
@@ -388,7 +388,7 @@ one awaiting payment, and a £20 gift card") into real data on the develop envir
 5. Finish with a table of everything created, plus links to each record.
 ```
 
-This is knowledge Claude could never have picked up on its own. That's the difference for me. Generic skills try to change *how* the model thinks, and the model has caught up with them. Business skills teach it things it can't possibly know.
+This is knowledge Claude could never have picked up on its own. That's the difference for me. The popular skills were trying to change *how* Claude works, and Claude's pretty much caught up with them now. Our own skills teach it stuff about our business that it can't possibly know.
 
 ### Memory is brilliant, until you want to leave
 
