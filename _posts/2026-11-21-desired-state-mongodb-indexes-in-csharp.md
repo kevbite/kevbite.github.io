@@ -628,6 +628,6 @@ Indexes describe what a collection *is*, not what happened to it along the way. 
 - Every change is recorded, including the full definition of anything that was dropped.
 - And your integration tests run against exactly the indexes production has.
 
-There's plenty of documentation in the [wiki](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki) to help you get started. The [usage guide](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/blob/main/USAGE.md#managing-collections) has the details on managing collections.
+There's plenty of documentation in the [wiki](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki) to help you get started. The [Managing Collections](https://github.com/kevbite/Kevsoft.MigrateMongo.Tool/wiki/Managing-Collections) page has the details.
 
 How do you keep track of your indexes? Migrations, a script someone runs by hand, or a quiet hope that nobody's touched them in Compass? Let me know in the comments.
